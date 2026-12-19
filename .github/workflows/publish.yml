@@ -1,4 +1,4 @@
-name: Publish Windows release
+name: Publish Windows and Android release
 on:
   push:
     branches: ['incoming-*']
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the manifest and Windows executable
+      - name: Verify both signatures and installers
         run: |
           node --input-type=module <<'JS'
           import { createHash, createPublicKey, verify } from 'node:crypto';
@@ -34,6 +34,16 @@ jobs:
           assert.equal(bytes.length, size);
           assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
           assert.equal(readFileSync('Faro-Setup.sha256','utf8').trim(), sha256+'  Faro-Setup.exe');
+          const android = JSON.parse(readFileSync('android.json'));
+          assert(verify('sha256', Buffer.from(android.payload), readFileSync('android.pub'),
+            Buffer.from(android.signature, 'base64')));
+          const phone = JSON.parse(android.payload);
+          assert.equal(phone.target, 'ma.faro.shop');
+          assert.equal(phone.build, build);
+          const apk = readFileSync('Faro.apk');
+          assert.equal(apk.length, phone.size);
+          assert.equal(createHash('sha256').update(apk).digest('hex'), phone.sha256);
+          assert.equal(readFileSync('Faro.apk.sha256','utf8').trim(), phone.sha256+'  Faro.apk');
           JS
       - name: Publish the verified files together
         env:
@@ -45,8 +55,8 @@ jobs:
           [[ $latest =~ ^windows-[0-9]+$ ]]
           if (( build > ${latest#windows-} )); then
             gh release create "windows-$build" --target main --latest \
-              --title "Faro pour Windows · version $build" \
-              --notes "Première installation sous Windows 64 bits avec Faro-Setup.exe. Pour une mise à jour, utilisez le bouton Mettre à jour dans Faro." \
-              Faro-Setup.exe update.json Faro-Setup.sha256
+              --title "Faro pour Windows et Android · version $build" \
+              --notes "Windows 64 bits (Faro-Setup.exe) et Android 8+ (Faro.apk). Pour les mises à jour, ouvrez Faro sur chaque appareil et choisissez Mettre à jour. Confirmez sur Android." \
+              Faro-Setup.exe update.json Faro-Setup.sha256 Faro.apk android.json Faro.apk.sha256
           fi
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
