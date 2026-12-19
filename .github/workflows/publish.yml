@@ -1,0 +1,52 @@
+name: Publish Windows release
+on:
+  push:
+    branches: ['incoming-*']
+permissions:
+  contents: write
+concurrency:
+  group: publish-windows
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'mehdii000/Faro-Windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the manifest and Windows executable
+        run: |
+          node --input-type=module <<'JS'
+          import { createHash, createPublicKey, verify } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const key = createPublicKey({format:'jwk', key:{kty:'OKP',crv:'Ed25519',
+            x:Buffer.from(readFileSync('update.pub','utf8').trim(),'base64').toString('base64url')}});
+          const {payload, signature} = JSON.parse(readFileSync('update.json'));
+          assert(verify(null, Buffer.from(payload), key, Buffer.from(signature,'base64')));
+          const {target, build, sha256, size} = JSON.parse(payload);
+          assert.equal(target, 'faro-windows-x64-v1');
+          assert(Number.isSafeInteger(build) && build > 0);
+          assert.equal(process.env.GITHUB_REF_NAME, 'incoming-' + build);
+          const bytes = readFileSync('Faro-Setup.exe');
+          assert.equal(bytes.length, size);
+          assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
+          assert.equal(readFileSync('Faro-Setup.sha256','utf8').trim(), sha256+'  Faro-Setup.exe');
+          JS
+      - name: Publish the verified files together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build=${GITHUB_REF_NAME#incoming-}
+          latest=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // "windows-0"')
+          [[ $latest =~ ^windows-[0-9]+$ ]]
+          if (( build > ${latest#windows-} )); then
+            gh release create "windows-$build" --target main --latest \
+              --title "Faro pour Windows · version $build" \
+              --notes "Première installation sous Windows 64 bits avec Faro-Setup.exe. Pour une mise à jour, utilisez le bouton Mettre à jour dans Faro." \
+              Faro-Setup.exe update.json Faro-Setup.sha256
+          fi
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
